@@ -165,7 +165,7 @@ const download=(name,text,type='text/plain')=>{const a=el('a',{href:URL.createOb
 const SECTIONS=[
 ['general','⚙️','כללי ויצירת קשר',s_general],['look','🎨','מראה האתר',s_look],['texts','✏️','טקסטים',s_texts],
 ['fonts','🔤','פונטים',s_fonts],['colors','🌈','צבעים',s_colors],['icons','⭐','סמלים',s_icons],
-['prices','💰','גדלים ומחירים',s_prices],['orders','📦','הזמנות',s_orders],['conn','🔌','חיבור ופרסום',s_conn]];
+['prices','💰','גדלים ומחירים',s_prices],['orders','📦','הזמנות',s_orders],['gh','🐙','GitHub ועדכון קוד',s_gh],['conn','🔌','חיבור ופרסום',s_conn]];
 
 function s_general(b){
   b.append(card('פרטי העסק','',form(C,[T('brand','שם העסק (עברית)'),T('brandLatin','שם בלועזית ללוגו',{hint:'למשל MOTAG – מתפצל אוטומטית לעיצוב הלוגו',dir:'ltr'}),T('tagline','סלוגן / שורת משנה')]),
@@ -315,7 +315,7 @@ const genKey=()=>[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toStri
 function gasCode(){return window.__GAS.replace('__KEY__',A.key||'').replace('__OWNER__',C.contact.email||'').replace('__BRAND__',(C.brand||'').replace(/'/g,''))}
 function s_conn(b){
   b.append(card('פרסום השינויים','עריכות נשמרות אוטומטית כטיוטה במכשיר הזה. כדי שהאתר החי יתעדכן מיד – לוחצים "פרסום". ללא חיבור לשרת אפשר להוריד index.html מעודכן ולהעלות אותו לאחסון.',
-    el('div',{class:'add'},el('button',{class:'btn pri',type:'button',onclick:publish},'🚀 פרסום עכשיו'),el('button',{class:'btn',type:'button',onclick:()=>{download('index.html',bake(),'text/html');toast('הקובץ ירד ✓ – מעלים אותו במקום index.html הקיים')}},'⬇ הורדת index.html מעודכן'),
+    el('div',{class:'add'},el('button',{class:'btn pri',type:'button',onclick:e=>publish(e)},'🚀 פרסום עכשיו'),el('button',{class:'btn',type:'button',onclick:()=>{download('index.html',bake(),'text/html');toast('הקובץ ירד ✓ – מעלים אותו במקום index.html הקיים')}},'⬇ הורדת index.html מעודכן'),
       el('button',{class:'btn',type:'button',onclick:()=>download('motag-config.json',JSON.stringify(C,null,1),'application/json')},'גיבוי הגדרות (JSON)'),
       el('button',{class:'btn',type:'button',onclick:()=>pickFiles('.json',false,async([f])=>{if(!f)return;try{const j=JSON.parse(await readFile(f,'text'));if(!j.brand||!j.fonts)throw 0;C=j;C.conn=C.conn||{script:'',formsubmit:true};touch();render();toast('ההגדרות נטענו ✓')}catch(e){toast('הקובץ לא תקין')}})},'שחזור מגיבוי'),
       dirty?el('button',{class:'btn dng',type:'button',onclick:async()=>{if(confirm('לבטל את כל השינויים שלא פורסמו?')){store.set('motag-draft',null);await pullRemote(true);location.reload()}}},'ביטול טיוטה'):null)));
@@ -343,15 +343,121 @@ function bake(){
   const d=JSON.stringify(C).replace(/<\//g,'<\\/');
   return window.__SITE.replace(/(<script id="site-data" type="application\/json">)[\s\S]*?(<\/script>)/,(m,a,c)=>a+d+c).replace(/<title>[^<]*<\/title>/,'<title>'+((C.seo&&C.seo.title)||C.brand)+'</title>');
 }
-async function publish(){
-  if(!C.conn.script||!A.key)return toast('חסר חיבור לשרת – ראו "חיבור ופרסום". אפשר להוריד index.html מעודכן.');
-  const btn=event&&event.target;if(btn)btn.disabled=true;toast('מפרסם…');
+
+/* ---------- GitHub publish + code update from zip ---------- */
+A.gh=Object.assign({o:'',r:'',b:'main',p:'index.html',an:'',t:'',auto:true},A.gh||{});
+const ghOK=()=>!!(A.gh.o&&A.gh.r&&A.gh.t);
+const ghH=()=>({Authorization:'Bearer '+A.gh.t,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
+const ghUrl=p=>'https://api.github.com/repos/'+encodeURIComponent(A.gh.o)+'/'+encodeURIComponent(A.gh.r)+'/contents/'+p.split('/').map(encodeURIComponent).join('/');
+const b64=t=>{const u=new TextEncoder().encode(t);let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
+const adminFileName=()=>A.gh.an||(/^https?:/.test(location.protocol)?decodeURIComponent(location.pathname.split('/').pop()):'')||'';
+async function ghPut(path,text,msg){
+  const br=A.gh.b||'main';let sha;
+  const g=await tf(ghUrl(path)+'?ref='+encodeURIComponent(br),{headers:ghH(),cache:'no-store'});
+  if(g.ok)sha=(await g.json()).sha;else if(g.status===401||g.status===403)throw new Error('אין הרשאה – בדקו את הטוקן (Contents: Read and write)');else if(g.status!==404)throw new Error('שגיאה '+g.status);
+  const body={message:msg,content:b64(text),branch:br};if(sha)body.sha=sha;
+  const r=await tf(ghUrl(path),{method:'PUT',headers:{...ghH(),'Content-Type':'application/json'},body:JSON.stringify(body)},60000);
+  if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(r.status===404?'המאגר או ה-branch לא נמצאו':r.status===409?'התנגשות – נסו שוב':r.status+' '+(j.message||''))}
+}
+async function ghPublishSite(){
+  const html=bake();
+  if(!html.includes('id="site-data"')||html.length<20000)throw new Error('הקובץ שנוצר נראה שגוי – לא נשלח');
+  await ghPut(A.gh.p||'index.html',html,'עדכון תוכן האתר מהניהול');
+}
+/* minimal zip reader (stored + deflate) */
+async function readZip(buf){
+  const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-70000);i--){if(dv.getUint32(i,true)===0x06054b50){e=i;break}}
+  if(e<0)throw new Error('זה לא קובץ zip תקין');
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out=[];
+  for(let k=0;k<n;k++){
+    if(dv.getUint32(p,true)!==0x02014b50)throw new Error('zip פגום');
+    const meth=dv.getUint16(p+10,true),csz=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),el_=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));p+=46+nl+el_+cl;
+    if(name.endsWith('/'))continue;
+    const ln=dv.getUint16(lo+26,true),le=dv.getUint16(lo+28,true),st=lo+30+ln+le,raw=u8.subarray(st,st+csz);
+    let data;
+    if(meth===0)data=raw;
+    else if(meth===8){if(typeof DecompressionStream==='undefined')throw new Error('הדפדפן לא תומך בפתיחת zip – השתמשו בכרום עדכני');
+      data=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+    else continue;
+    out.push({name,data});
+  }
+  return out;
+}
+const dec=u=>new TextDecoder().decode(u);
+function mergeDefaults(cur,def){for(const k of Object.keys(def)){if(cur[k]===undefined)cur[k]=JSON.parse(JSON.stringify(def[k]));else if(def[k]&&typeof def[k]==='object'&&!Array.isArray(def[k])&&cur[k]&&typeof cur[k]==='object'&&!Array.isArray(cur[k]))mergeDefaults(cur[k],def[k])}return cur}
+const DATA_RX=/(<script id="site-data" type="application\/json">)[\s\S]*?(<\/script>)/;
+async function codeUpdateFromZip(file){
+  if(!ghOK())return toast('קודם ממלאים את פרטי GitHub והטוקן');
+  let files;try{files=await readZip(await file.arrayBuffer())}catch(e){return toast(e.message||'הקריאה נכשלה')}
+  const base=n=>n.split('/').pop(),top=files.filter(f=>!/(^|\/)source\//.test(f.name)&&f.name.split('/').length<=2);
+  const idx=top.find(f=>base(f.name)==='index.html'),adm=top.find(f=>/^manage-.*\.html$/.test(base(f.name))),hdr=top.find(f=>base(f.name)==='_headers'),gs=top.find(f=>base(f.name)==='apps-script.gs');
+  if(!idx)return toast('לא נמצא index.html בתוך ה-zip');
+  const it=dec(idx.data);
+  if(!DATA_RX.test(it)||!it.includes('id="cv"'))return toast('index.html בקובץ לא נראה כמו האתר – לא עודכן כלום');
+  const at=adm?dec(adm.data):'';if(adm&&!at.includes('window.__SITE'))return toast('קובץ הניהול בתוך ה-zip לא תקין – לא עודכן כלום');
+  const aname=adminFileName()||(adm?base(adm.name):'');
+  const list=['index.html',adm?aname:null,hdr?'_headers':null].filter(Boolean);
+  if(!confirm('לעדכן את קוד האתר ב-GitHub?\nהקבצים: '+list.join(', ')+'\nהתוכן שלכם (מחירים, פונטים, צבעים וכו׳) נשמר.'))return;
+  toast('מעלה…');
   try{
-    const r=await tf(C.conn.script,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({kind:'saveConfig',key:A.key,cfg:C})},60000),j=await r.json();
-    if(j.ok){published=C._v;dirty=false;store.set('motag-draft',null);updStat();toast('פורסם ✓ האתר מתעדכן מיד')}
-    else if(j.err==='key')toast('המפתח לא תואם לשרת – בדקו את קוד השרת');else toast('הפרסום נכשל');
-  }catch(e){toast('לא הצלחנו להגיע לשרת. בדקו את הכתובת והאינטרנט.')}
-  finally{if(btn)btn.disabled=false}
+    let def={};try{def=JSON.parse(DATA_RX.exec(it)[0].replace(/^<script[^>]*>/,'').replace(/<\/script>$/,''))}catch(e){}
+    mergeDefaults(C,def);touch();
+    const cj=JSON.stringify(C).replace(/<\//g,'<\\/');
+    const withData=t=>t.replace(DATA_RX,(m,a,c)=>a+cj+c);
+    await ghPut(A.gh.p||'index.html',withData(it).replace(/<title>[^<]*<\/title>/,'<title>'+((C.seo&&C.seo.title)||C.brand)+'</title>'),'עדכון קוד האתר מקובץ zip');
+    if(adm)await ghPut(aname,withData(at),'עדכון דף הניהול מקובץ zip');
+    if(hdr)await ghPut('_headers',dec(hdr.data),'עדכון כותרות אבטחה');
+    window.__SITE=it.replace(DATA_RX,(m,a,c)=>a+c);
+    let extra='';
+    if(gs){const g=dec(gs.data);if(g!==window.__GAS){window.__GAS=g;extra=' שימו לב: קוד השרת בגוגל התעדכן – העתיקו אותו מחדש ל-Apps Script ועשו Deploy ← Manage deployments ← Edit ← New version.'}}
+    render();toast('הקוד עודכן ✓ תוך דקה האתר יתעדכן. רעננו את דף הניהול.'+extra);
+    if(extra)alert('קוד השרת בגוגל התעדכן בקובץ הזה.'+extra);
+  }catch(e){toast('העדכון נכשל: '+(e.message||e))}
+}
+const afield=(label,k,o={})=>{const i=el('input',{type:o.type||'text',dir:o.dir||'ltr',value:A.gh[k]||'',placeholder:o.ph||'',autocomplete:'off',spellcheck:'false'});i.oninput=()=>{A.gh[k]=i.value.trim();saveA()};return el('label',{class:'f'},label,i,o.hint?el('small',{text:o.hint}):null)};
+function s_gh(b){
+  b.append(card('חיבור ל-GitHub','אפשר לפרסם את האתר ישירות למאגר שלכם (ומשם Cloudflare Pages / GitHub Pages מעלה אותו לבד), ולעדכן את קוד האתר מקובץ zip שמקבלים. הטוקן נשמר רק בדפדפן הזה ואינו נכלל בגיבויים.',
+    el('div',{class:'grid'},afield('בעל המאגר (owner)','o',{ph:'my-username'}),afield('שם המאגר (repo)','r',{ph:'motag'}),afield('Branch','b',{ph:'main'}),afield('נתיב קובץ האתר','p',{ph:'index.html'}),
+      afield('שם קובץ הניהול במאגר','an',{ph:adminFileName()||'manage-xxxx.html',hint:'ריק = אותו שם כמו הדף הזה'}),afield('טוקן (Personal Access Token)','t',{type:'password',ph:'github_pat_…'})),
+    el('div',{class:'add'},el('label',{class:'chk'},el('input',{type:'checkbox',checked:A.gh.auto!==false,onchange:e=>{A.gh.auto=e.target.checked;saveA()}}),'בכל לחיצה על "פרסום" – לעדכן גם את GitHub (כשהשרת של גוגל מחובר גם הוא)')),
+    el('div',{class:'add'},
+      el('button',{class:'btn',type:'button',onclick:async()=>{const r=$('#ghres');r.className='';if(!ghOK()){r.textContent='חסרים owner / repo / טוקן';return}r.textContent='בודק…';
+        try{const x=await tf('https://api.github.com/repos/'+encodeURIComponent(A.gh.o)+'/'+encodeURIComponent(A.gh.r),{headers:ghH()}),j=await x.json();
+          if(x.ok){const w=j.permissions&&j.permissions.push;r.className=w?'ok':'bad';r.textContent=w?'✓ מחובר. יש הרשאת כתיבה למאגר '+j.full_name+(j.private?' (פרטי)':' (ציבורי)'):'המאגר נמצא, אבל לטוקן אין הרשאת כתיבה (Contents: Read and write)'}
+          else{r.className='bad';r.textContent=x.status===404?'המאגר לא נמצא (או שלטוקן אין גישה אליו)':x.status===401?'הטוקן לא תקין או שפג תוקפו':'שגיאה '+x.status}}catch(e){r.className='bad';r.textContent='אין חיבור ל-GitHub'}}},'בדיקת חיבור'),
+      el('button',{class:'btn pri',type:'button',onclick:async e=>{if(!ghOK())return toast('חסרים פרטי חיבור');const bt=e.target;bt.disabled=true;toast('מעלה ל-GitHub…');try{await ghPublishSite();published=C._v;dirty=false;updStat();toast('הועלה ✓ תוך דקה האתר יתעדכן')}catch(x){toast('נכשל: '+(x.message||x))}finally{bt.disabled=false}}},'🚀 פרסום ל-GitHub עכשיו'),
+      el('span',{id:'ghres',class:'hint'}))));
+  b.append(card('עדכון קוד האתר מקובץ zip','כשמקבלים ממני גרסה חדשה של האתר (קובץ zip) – בוחרים אותו כאן. הקוד של האתר והניהול מתעדכנים ב-GitHub, וכל התוכן שלכם נשמר (שדות חדשים מתווספים אוטומטית עם ערכי ברירת מחדל).',
+    el('div',{class:'add'},el('button',{class:'btn pri',type:'button',onclick:()=>pickFiles('.zip',false,([f])=>f&&codeUpdateFromZip(f))},'📦 בחירת קובץ zip לעדכון'))));
+  b.append(card('איך יוצרים טוקן','',el('ol',{class:'st'},
+    el('li',{},'נכנסים ל-',el('a',{href:'https://github.com/settings/personal-access-tokens/new',target:'_blank',rel:'noopener',text:'github.com/settings/personal-access-tokens/new'}),'.'),
+    el('li',{},'Token name: motag · Expiration: לפי בחירתכם (כדאי שנה).'),
+    el('li',{},'Repository access ← ',el('b',{text:'Only select repositories'}),' ← בוחרים רק את מאגר האתר.'),
+    el('li',{},'Permissions ← Repository permissions ← ',el('b',{text:'Contents: Read and write'}),'.'),
+    el('li',{},'Generate token, מעתיקים (מתחיל ב-github_pat_) ומדביקים בשדה "טוקן" למעלה. הוא מוצג רק פעם אחת.')),
+    el('p',{class:'hint',text:'אל תשתפו את הטוקן ואל תשמרו אותו בקבצי האתר. אם הוא נחשף – מוחקים אותו ב-GitHub ויוצרים חדש.'})));
+}
+
+async function publish(ev){
+  const gas=!!(C.conn.script&&A.key),gh=ghOK();
+  if(!gas&&!gh)return toast('כדי לפרסם צריך חיבור לשרת של גוגל או ל-GitHub (לשוניות "חיבור ופרסום" / "GitHub"). אפשר גם להוריד index.html מעודכן.');
+  const btn=ev&&ev.target;if(btn)btn.disabled=true;toast('מפרסם…');
+  let ok=false;const done=[];
+  try{
+    if(gas){
+      try{
+        const r=await tf(C.conn.script,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({kind:'saveConfig',key:A.key,cfg:C})},60000),j=await r.json();
+        if(j.ok){ok=true;done.push('השרת – מיידי')}
+        else toast(j.err==='key'?'המפתח לא תואם לשרת – בדקו את קוד השרת':'הפרסום לשרת נכשל');
+      }catch(e){toast('לא הצלחנו להגיע לשרת של גוגל. בדקו את הכתובת והאינטרנט.')}
+    }
+    if(gh&&(A.gh.auto!==false||!gas)){
+      try{await ghPublishSite();ok=true;done.push('GitHub – תוך דקה')}catch(e){toast('GitHub: '+(e.message||e))}
+    }
+    if(ok){published=C._v;dirty=false;store.set('motag-draft',null);updStat();toast('פורסם ✓ '+done.join(' + '))}
+  }finally{if(btn)btn.disabled=false}
 }
 async function pullRemote(force){
   if(!C.conn.script)return;
@@ -359,6 +465,12 @@ async function pullRemote(force){
     if(j&&j.cfg&&j.cfg.brand&&(force||j.cfg._v>C._v)){if(!dirty||force){C=j.cfg;C.conn=C.conn||{};C.conn.script=C.conn.script||'';published=C._v;dirty=false;note='נטענה הגרסה האחרונה שפורסמה';return true}}}catch(e){}
 }
 
+async function pullSite(){
+  if(C.conn.script||!/^https?:/.test(location.protocol)||dirty)return;
+  try{const r=await tf(new URL('./',location.href).href+'?v='+Date.now(),{cache:'no-store'},10000),t=await r.text(),m=DATA_RX.exec(t);
+    if(!m)return;const j=JSON.parse(m[0].replace(/^<script[^>]*>/,'').replace(/<\/script>$/,''));
+    if(j&&j.brand&&j._v>C._v){C=j;C.conn=C.conn||{script:'',formsubmit:true};published=C._v;note='נטענה הגרסה האחרונה שפורסמה באתר';return true}}catch(e){}
+}
 /* ---------- shell ---------- */
 let pvFrame;
 function sendPv(){if(pvFrame&&pvFrame.contentWindow)try{pvFrame.contentWindow.postMessage({motagCfg:JSON.parse(JSON.stringify(C))},'*')}catch(e){}}
@@ -372,7 +484,7 @@ function render(){
   const app=$('#app');const y=scrollY;app.replaceChildren();
   const sh=el('div',{class:'shell'+(pv?' pv-on':'')});
   sh.append(el('div',{class:'hdr'},el('h1',{},el('b',{text:'ניהול'}),C.brand||'האתר'),el('span',{id:'stat',class:'stat'}),
-    el('button',{class:'btn',type:'button',onclick:()=>{pv=!pv;store.set('motag-pv',pv);render()}},pv?'הסתר תצוגה חיה':'👁 תצוגה חיה'),el('button',{class:'btn pri',type:'button',onclick:publish},'🚀 פרסום')));
+    el('button',{class:'btn',type:'button',onclick:()=>{pv=!pv;store.set('motag-pv',pv);render()}},pv?'הסתר תצוגה חיה':'👁 תצוגה חיה'),el('button',{class:'btn pri',type:'button',onclick:e=>publish(e)},'🚀 פרסום')));
   const side=el('nav',{class:'side'});SECTIONS.forEach(([id,ic,t])=>side.append(el('button',{type:'button',class:id===section?'on':'',onclick:()=>go(id)},el('span',{text:ic}),t)));sh.append(side);
   const main=el('main',{class:'main'});if(note){main.append(el('div',{class:'card',style:'background:#fff8e6;padding:10px 16px'},note));}
   const s=SECTIONS.find(x=>x[0]===section)||SECTIONS[0];s[3](main);sh.append(main);
@@ -380,7 +492,7 @@ function render(){
   app.append(sh);updStat();scrollTo(0,y);
 }
 window.addEventListener('beforeunload',e=>{if(dirty&&!store.get('motag-draft')){e.preventDefault();e.returnValue=''}});
-(async()=>{render();if(C.conn.script&&await pullRemote()){render()}})();
+(async()=>{render();if((C.conn.script&&await pullRemote())||await pullSite()){render()}})();
 })();
 </script>
 </body>
